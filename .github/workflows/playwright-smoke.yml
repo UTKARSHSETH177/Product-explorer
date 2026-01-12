@@ -1,0 +1,49 @@
+name: Playwright smoke test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  smoke:
+    name: Playwright smoke
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Build and start services with Docker Compose
+        run: |
+          docker compose up -d --build
+
+      - name: Wait for backend to be ready
+        run: |
+          echo "Waiting for backend to respond on http://localhost:3001/api/v1/navigation"
+          for i in {1..30}; do
+            if curl -sS http://localhost:3001/api/v1/navigation >/dev/null; then
+              echo "Backend ready"; break
+            fi
+            echo "Waiting for backend... ($i/30)"; sleep 5
+          done
+
+      - name: Run Playwright smoke script (Docker image pinned to 1.57.0)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work mcr.microsoft.com/playwright:v1.57.0-focal node scripts/playwright-links.js
+
+      - name: Collect Docker Compose logs (on failure)
+        if: failure()
+        run: |
+          mkdir -p ci-artifacts || true
+          docker compose logs --no-color --since 10m > ci-artifacts/compose-logs.txt || true
+          echo "--- Compose logs (tail) ---"
+          tail -n 200 ci-artifacts/compose-logs.txt || true
+
+      - name: Tear down services
+        if: always()
+        run: docker compose down -v
