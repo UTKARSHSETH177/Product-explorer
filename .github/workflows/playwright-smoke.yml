@@ -32,9 +32,27 @@ jobs:
             echo "Waiting for backend... ($i/30)"; sleep 5
           done
 
-      - name: Run Playwright smoke script (Docker image pinned to 1.57.0)
+      - name: Run Playwright smoke script (try multiple images, fallback to runner)
         run: |
-          docker run --rm -v "${{ github.workspace }}:/work" -w /work mcr.microsoft.com/playwright:v1.57.0-focal node scripts/playwright-links.js
+          set -euo pipefail
+          IMAGE_TAGS=("mcr.microsoft.com/playwright:v1.57.0-focal" "mcr.microsoft.com/playwright:v1.57.0" "mcr.microsoft.com/playwright:latest")
+          for t in "${IMAGE_TAGS[@]}"; do
+            echo "Attempting to pull and run with image: $t"
+            if docker pull "$t" >/dev/null 2>&1; then
+              if docker run --rm -v "${{ github.workspace }}:/work" -w /work "$t" node scripts/playwright-links.js; then
+                echo "Playwright smoke succeeded using $t"; exit 0
+              else
+                echo "Playwright run failed inside $t, trying next image..."
+              fi
+            else
+              echo "Image pull failed for $t, trying next image..."
+            fi
+          done
+
+          echo "All image attempts failed — falling back to running Playwright locally on the runner"
+          npm ci --prefer-offline --no-audit --progress=false
+          npx playwright install --with-deps
+          node scripts/playwright-links.js
 
       - name: Collect Docker Compose logs (on failure)
         if: failure()
